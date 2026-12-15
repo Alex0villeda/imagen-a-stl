@@ -87,6 +87,14 @@ button:disabled{opacity:.5;cursor:progress}
 button:focus-visible,.drop:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 #msg{color:var(--muted);font-size:13px;min-height:1.4em;flex:1 1 200px}
 #msg.err{color:var(--warn)}
+.mvgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.slot{display:flex;flex-direction:column;align-items:center;gap:2px;border:1.5px dashed var(--line);border-radius:8px;padding:8px;cursor:pointer;text-align:center}
+.slot.ok{border-style:solid;border-color:var(--accent)}
+.slot canvas{width:72px;height:72px;border-radius:6px;background:var(--bg)}
+.slot small{color:var(--muted);font-size:12px}
+.slot:focus-within{outline:2px solid var(--ink);outline-offset:2px}
+textarea,input[type=number]{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:7px 8px;width:100%}
+textarea{resize:vertical}
 footer{color:var(--muted);font-size:13px;max-width:75ch}
 </style>
 </head>
@@ -118,6 +126,16 @@ footer{color:var(--muted);font-size:13px;max-width:75ch}
         </div>
         <p class="hint" id="modehint"></p>
         <div class="sub" id="full-opts" hidden>
+          <div class="row"><label for="fin">Qué le das a la IA</label><span></span>
+            <select id="fin"><option value="one">Una foto</option><option value="multi">Varias fotos, una por ángulo</option><option value="text">Solo una descripción</option></select></div>
+          <div class="sub" id="mv" hidden>
+            <div class="mvgrid" id="mvgrid"></div>
+            <p class="hint">Misma distancia, misma luz y fondo liso, con el objeto entero y centrado en cada foto. La de frente es obligatoria; frente, izquierda y atrás dan el mejor resultado.</p>
+          </div>
+          <div class="sub" id="txt" hidden>
+            <textarea id="fcap" rows="3" maxlength="300" placeholder="Ej.: un reno sentado de tejido de punto, con astas y la nariz roja"></textarea>
+            <p class="hint">La IA imagina primero una imagen y la convierte en 3D; sale menos preciso que con fotos.</p>
+          </div>
           <div class="row"><label for="fq">Calidad</label><span></span>
             <select id="fq"><option value="30">Estándar</option><option value="10">Rápida</option><option value="50">Alta (gasta más cuota)</option></select></div>
           <div class="row"><label for="fd">Detalle de la malla</label><span></span>
@@ -126,6 +144,10 @@ footer{color:var(--muted);font-size:13px;max-width:75ch}
             <select id="ft"><option value="300000">Hasta 300 mil (recomendado)</option><option value="120000">Hasta 120 mil (archivo ligero)</option><option value="700000">Hasta 700 mil</option><option value="0">Sin reducir</option></select></div>
           <div class="row"><label for="fsm">Suavizar superficie</label><output id="o-fsm"></output><input type="range" id="fsm" min="0" max="12" step="1" value="0"></div>
           <label class="check"><input type="checkbox" id="frembg" checked> <span>Quitar el fondo de la foto</span></label>
+          <div class="row"><label for="fg">Fidelidad a las fotos</label><output id="o-fg"></output><input type="range" id="fg" min="3" max="12" step="0.5" value="5"></div>
+          <div class="row"><label for="fcut">Aplanar la base</label><output id="o-fcut"></output><input type="range" id="fcut" min="0" max="10" step="0.5" value="0"></div>
+          <div class="row"><label for="fseed">Semilla</label><span></span><input type="number" id="fseed" value="1234" min="0" max="999999999" style="grid-column:1/-1"></div>
+          <label class="check"><input type="checkbox" id="frand" checked> <span>Semilla aleatoria: otra variante cada vez</span></label>
           <button id="gen" type="button">Generar modelo 3D</button>
           <p class="hint" id="fullmsg">Sube una foto de un solo objeto y pulsa Generar. Cada visitante tiene unas pocas generaciones gratis por día.</p>
         </div>
@@ -198,7 +220,7 @@ footer{color:var(--muted);font-size:13px;max-width:75ch}
         <button id="b-3mf" class="alt">Descargar 3MF</button>
         <span id="msg" role="status"></span>
       </div>
-      <footer>Relieve, litofanía y silueta reproducen la cara visible sobre un dorso plano. El modo 3D completo reconstruye el objeto entero con el modelo abierto Hunyuan3D-2, que corre en un servidor gratuito de Hugging Face con un límite diario por visitante; en ese modo la foto se envía a ese servidor.</footer>
+      <footer>Relieve, litofanía y silueta reproducen la cara visible sobre un dorso plano. El modo 3D completo reconstruye el objeto entero con el modelo abierto Hunyuan3D-2, que corre en un servidor gratuito de Hugging Face con un límite diario por visitante; en ese modo las fotos o el texto se envían a ese servidor.</footer>
     </section>
   </div>
 </div>
@@ -509,7 +531,7 @@ async function to3MF(m) {
   const FULL_HELP = "Sube una foto de un solo objeto y pulsa Generar. Cada visitante tiene unas pocas generaciones gratis por día.";
   let aiRaw = null, aiParsed = null, aiKey = "", genFn = null, genBusy = false;
   const HINTS = {
-    full: "Reconstruye el objeto entero, con su parte de atrás, a partir de una sola foto. Funciona mejor con un objeto centrado y fondo liso.",
+    full: "Reconstruye el objeto entero, con su parte de atrás, a partir de una foto, de varias fotos o de una descripción. Funciona mejor con un objeto centrado y fondo liso.",
     relief: "Lo claro sube y lo oscuro queda bajo. Sirve para placas, mapas de altura y logos con volumen.",
     litho: "Lo oscuro queda grueso y lo claro fino, para ver la foto a contraluz. Usa filamento blanco.",
     shape: "Lo oscuro se convierte en una pieza plana recortada. Sirve para logos, llaveros y plantillas."
@@ -548,12 +570,18 @@ async function to3MF(m) {
     return { v, alpha, rgba: d };
   }
 
+  /* Aplasta la parte baja de la pieza contra una altura: queda una base plana que asienta en la cama. */
+  function flattenBase(m, cut) {
+    if (cut <= 0) return m;
+    const p = m.pos; for (let i = 2; i < p.length; i += 3) p[i] = Math.max(p[i], cut) - cut;
+    return clusterMesh(m, 200000);
+  }
   function rebuild() {
     if (!img) return;
     const mode = document.querySelector("input[name=mode]:checked").value, useAI = $("src").value === "ai";
     if (mode === "full") {
       if (aiParsed && aiKey !== $("ft").value) { aiKey = $("ft").value; aiRaw = simplifyMesh(aiParsed, +aiKey); }
-      mesh = aiRaw ? orientForPrint(smoothMesh({ pos: aiRaw.pos.slice(), idx: aiRaw.idx }, +$("fsm").value), +$("width").value) : null;
+      mesh = aiRaw ? flattenBase(orientForPrint(smoothMesh({ pos: aiRaw.pos.slice(), idx: aiRaw.idx }, +$("fsm").value), +$("width").value), +$("fcut").value) : null;
       flat = false; say(""); show(); return;
     }
     if (useAI && !depthCanvas) { runAI(); return; }
@@ -616,28 +644,57 @@ async function to3MF(m) {
 
   /* --- 3D completo: Hunyuan3D-2 en un Space público de Hugging Face --- */
   const fullSay = (t, err) => { $("fullmsg").textContent = t; $("fullmsg").classList.toggle("err", !!err); };
+  const HOSTS = { one: SPACE_HOST, text: SPACE_HOST, multi: "https://tencent-hunyuan3d-2mv.hf.space" };
+  const VIEWS = [["front", "Frente", "obligatoria"], ["back", "Atrás", "opcional"], ["left", "Izquierda", "opcional"], ["right", "Derecha", "opcional"]];
+  const views = {}, fnCache = {};
+  const dims = s => [s.naturalWidth || s.width, s.naturalHeight || s.height];
+  function readImage(file) {
+    return new Promise((ok, bad) => {
+      const viaURL = (src, next) => { const im = new Image(); im.onload = () => ok(im); im.onerror = next; im.src = src; };
+      const viaData = () => { const fr = new FileReader(); fr.onload = () => viaURL(fr.result, () => viaURL(URL.createObjectURL(file), bad)); fr.onerror = bad; fr.readAsDataURL(file); };
+      if (window.createImageBitmap && file.type !== "image/svg+xml") createImageBitmap(file).then(ok, viaData); else viaData();
+    });
+  }
+  async function sendImage(host, s) {
+    const [w, h] = dims(s), k = Math.min(1, 1024 / Math.max(w, h)), c = document.createElement("canvas");
+    c.width = Math.max(8, Math.round(w * k)); c.height = Math.max(8, Math.round(h * k)); c.getContext("2d").drawImage(s, 0, 0, c.width, c.height);
+    const fd = new FormData(); fd.append("files", await new Promise(r => c.toBlob(r, "image/png")), "input.png");
+    const up = await fetch(host + "/upload", { method: "POST", body: fd });
+    if (!up.ok) throw new Error("El servidor no aceptó la imagen (" + up.status + ").");
+    return { path: (await up.json())[0], orig_name: "input.png", mime_type: "image/png", meta: { _type: "gradio.FileData" } };
+  }
+  VIEWS.forEach(([v, name, note]) => {
+    const l = document.createElement("label"); l.className = "slot";
+    l.innerHTML = '<canvas width="144" height="144"></canvas><b>' + name + "</b><small>" + note + '</small><input class="sr" type="file" accept="image/*">';
+    $("mvgrid").appendChild(l);
+    l.querySelector("input").addEventListener("change", async e => {
+      const f = e.target.files[0]; if (!f) return;
+      try { const im = await readImage(f), g = l.querySelector("canvas").getContext("2d"), [w, h] = dims(im), k = Math.min(144 / w, 144 / h);
+        views[v] = im; g.clearRect(0, 0, 144, 144); g.drawImage(im, (144 - w * k) / 2, (144 - h * k) / 2, w * k, h * k); l.classList.add("ok"); }
+      catch (x) { fullSay("No se pudo leer la foto de " + name.toLowerCase() + ".", true); }
+    });
+  });
   async function generate() {
-    if (genBusy || !img) return; genBusy = true; $("gen").disabled = true;
+    const how = $("fin").value, host = HOSTS[how], cap = $("fcap").value.trim();
+    if (genBusy) return;
+    if (how === "multi" && !views.front) { fullSay("Falta la foto de frente: es la obligatoria.", true); return; }
+    if (how === "text" && cap.length < 3) { fullSay("Escribe qué quieres generar.", true); return; }
+    genBusy = true; $("gen").disabled = true;
     try {
       fullSay("Conectando con el servidor de IA…");
-      if (genFn === null) { const cfg = await (await fetch(SPACE_HOST + "/config")).json();
+      if (!fnCache[host]) { const cfg = await (await fetch(host + "/config")).json();
         const dep = (cfg.dependencies || []).find(d => d.api_name === "shape_generation");
-        if (!dep) throw new Error("El servidor cambió y ya no ofrece la generación de forma."); genFn = dep.id; }
-      const [iw, ih] = imgSize(), k = Math.min(1, 1024 / Math.max(iw, ih));
-      const c = document.createElement("canvas"); c.width = Math.max(8, Math.round(iw * k)); c.height = Math.max(8, Math.round(ih * k));
-      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
-      const blob = await new Promise(r => c.toBlob(r, "image/png"));
-      fullSay("Enviando la imagen…");
-      const fd = new FormData(); fd.append("files", blob, "input.png");
-      const up = await fetch(SPACE_HOST + "/upload", { method: "POST", body: fd });
-      if (!up.ok) throw new Error("El servidor no aceptó la imagen (" + up.status + ").");
-      const file = { path: (await up.json())[0], orig_name: "input.png", mime_type: "image/png", meta: { _type: "gradio.FileData" } };
+        if (!dep) throw new Error("El servidor cambió y ya no ofrece la generación de forma."); fnCache[host] = dep.id; }
+      fullSay("Enviando " + (how === "text" ? "la descripción…" : how === "multi" ? "las fotos…" : "la imagen…"));
+      const data = [how === "text" ? cap : null, how === "one" ? await sendImage(host, img) : null];
+      for (const [v] of VIEWS) data.push(how === "multi" && views[v] ? await sendImage(host, views[v]) : null);
+      data.push(+$("fq").value, +$("fg").value, +$("fseed").value || 1234, +$("fd").value, $("frembg").checked, 8000, $("frand").checked);
       const session = Math.random().toString(36).slice(2) + Date.now().toString(36);
-      const join = await fetch(SPACE_HOST + "/queue/join", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ data: [null, file, null, null, null, null, +$("fq").value, 5, 1234, +$("fd").value, $("frembg").checked, 8000, true], fn_index: genFn, session_hash: session }) });
+      const join = await fetch(host + "/queue/join", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ data, fn_index: fnCache[host], session_hash: session }) });
       if (!join.ok) throw new Error("El servidor rechazó la solicitud (" + join.status + ").");
       const done = await new Promise((ok, bad) => {
-        const es = new EventSource(SPACE_HOST + "/queue/data?session_hash=" + session);
+        const es = new EventSource(host + "/queue/data?session_hash=" + session);
         const timer = setTimeout(() => { es.close(); bad(new Error("El servidor tardó demasiado en responder.")); }, 300000);
         const end = (fn, v) => { clearTimeout(timer); es.close(); fn(v); };
         es.onmessage = ev => { let m; try { m = JSON.parse(ev.data); } catch (x) { return; }
@@ -649,11 +706,11 @@ async function to3MF(m) {
         es.onerror = () => end(bad, new Error("Se cortó la conexión con el servidor."));
       });
       let f = done[0]; if (f && f.value) f = f.value;
-      const url = f && (f.url || (f.path ? SPACE_HOST + "/file=" + f.path : null));
+      const url = f && (f.url || (f.path ? host + "/file=" + f.path : null));
       if (!url) throw new Error("El servidor no devolvió el modelo.");
       const r = await fetch(url); if (!r.ok) throw new Error("No se pudo descargar el modelo generado (" + r.status + ").");
       const glb = await r.arrayBuffer(); fullSay("Limpiando y preparando la malla…"); await new Promise(x => setTimeout(x, 30));
-      aiParsed = parseGLB(glb); aiRaw = null; aiKey = ""; framed = "";
+      aiParsed = parseGLB(glb); aiRaw = null; aiKey = ""; framed = ""; $("gen").textContent = "Generar otra variante";
       fullSay("Modelo listo. Ajusta el tamaño y descárgalo. Revísalo en el laminador antes de imprimir.");
     } catch (e) {
       const t = String((e && (e.message || e.title)) || e || "");
@@ -728,12 +785,13 @@ async function to3MF(m) {
   const mm = v => (+v).toFixed(1) + " mm";
   const FMT = { width: v => v + " mm", relief: mm, base: mm, res: v => v + " puntos", thr: v => v + " %", tol: v => v + " %",
     smooth: v => v == 0 ? "sin suavizar" : v + (v == 1 ? " pasada" : " pasadas"), bright: v => (v > 0 ? "+" : "") + v, contrast: v => v + " %",
-    gamma: v => (+v).toFixed(2), fsm: v => v == 0 ? "sin suavizar" : v + (v == 1 ? " pasada" : " pasadas"), frame: v => v == 0 ? "sin marco" : mm(v), levels: v => v == 1 ? "continuo" : v + " niveles", bend: v => v == 0 ? "plana" : v + "°" };
+    gamma: v => (+v).toFixed(2), fg: v => (+v).toFixed(1), fcut: v => v == 0 ? "no" : mm(v), fsm: v => v == 0 ? "sin suavizar" : v + (v == 1 ? " pasada" : " pasadas"), frame: v => v == 0 ? "sin marco" : mm(v), levels: v => v == 1 ? "continuo" : v + " niveles", bend: v => v == 0 ? "plana" : v + "°" };
   function labels() { for (const id in FMT) $("o-" + id).textContent = FMT[id]($(id).value); }
   function applyMode(preset) {
     const mode = document.querySelector("input[name=mode]:checked").value, shape = mode === "shape", full = mode === "full", sh = $("shape").value;
     $("modehint").textContent = HINTS[mode];
     $("full-opts").hidden = !full;
+    $("mv").hidden = !full || $("fin").value !== "multi"; $("txt").hidden = !full || $("fin").value !== "text";
     $("r-src").hidden = $("aimsg").hidden = $("r-relief").hidden = $("g-adjust").hidden = $("g-shape").hidden = $("g-detail").hidden = $("g-bend").hidden = full;
     $("l-width").textContent = full ? "Tamaño del lado mayor" : "Ancho";
     $("r-base").hidden = shape || full; $("r-smooth").hidden = $("r-levels").hidden = shape; $("r-thr").hidden = !shape;
